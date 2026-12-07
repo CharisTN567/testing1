@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Classroom IoT Dashboard</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 1080px; margin: 0 auto; }
+
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; border-bottom: 1px solid #334155; padding-bottom: 16px; }
+    .badge { padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; background: #ef4444; color: #fff; }
+    .badge.online { background: #10b981; }
+
+    .stream-banner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 13px 18px; border-radius: 10px; margin-bottom: 20px; font-weight: 600; font-size: 14px; background: #78350f; border: 1px solid #f59e0b; color: #fef3c7; }
+    .stream-banner.active { background: #064e3b; border-color: #10b981; color: #d1fae5; }
+    .stream-banner.dead { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; }
+    .card h3 { margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #94a3b8; }
+    .value { font-size: 30px; font-weight: 700; color: #38bdf8; }
+    .sub { font-size: 13px; color: #cbd5e1; margin-top: 8px; line-height: 1.6; }
+
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; background: #334155; color: #e2e8f0; }
+    .pill.alert { background: #dc2626; color: #fff; }
+    .pill.ok { background: #059669; color: #fff; }
+    .pill.manual { background: #d97706; color: #fff; }
+
+    /* Panel Mode Operasi */
+    .mode-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px 20px; margin-bottom: 20px; }
+    .mode-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    /* Grid Kontrol Aktuator */
+    .control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .ctrl-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+    .ctrl-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .ctrl-header h4 { margin: 0; font-size: 15px; color: #f8fafc; }
+    .btn-row { display: flex; gap: 10px; }
+
+    button { flex: 1; padding: 11px 14px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; transition: 0.2s; }
+    button:active { transform: scale(0.98); }
+    .btn-on { background: #10b981; }
+    .btn-on:hover { background: #059669; }
+    .btn-off { background: #475569; }
+    .btn-off:hover { background: #334155; }
+    .btn-auto { background: #2563eb; padding: 11px 18px; flex: initial; }
+    .btn-auto:hover { background: #1d4ed8; }
+    .btn-manual { background: #d97706; padding: 11px 18px; flex: initial; }
+    .btn-manual:hover { background: #b45309; }
+    .btn-reset { background: #dc2626; padding: 11px 18px; flex: initial; }
+    .btn-reset:hover { background: #b91c1c; }
+
+    .btn-active-outline { outline: 2px solid #f8fafc; outline-offset: 2px; }
+
+    .raw-box { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: monospace; font-size: 12px; color: #38bdf8; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1 style="margin:0; font-size:22px;">Smart Classroom IoT Dashboard</h1>
+        <small style="color:#94a3b8;">Broker: <code>broker.emqx.io</code> &bull; Topik: <code>smartclass/binus-bdg-9941</code></small>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span id="badge-mode" class="pill">MODE: --</span>
+        <span id="status-broker" class="badge">Menghubungkan Broker...</span>
+      </div>
+    </div>
+
+    <!-- INDIKATOR DATA MUNCUL / TIDAK -->
+    <div id="stream-banner" class="stream-banner">
+      <span id="stream-text">STATUS DATA: ANGKA BELUM MUNCUL (Menunggu kiriman dari ESP32...)</span>
+      <span id="stream-counter">Paket Masuk: 0</span>
+    </div>
+
+    <!-- MONITORING SENSOR -->
+    <div class="grid">
+      <div class="card">
+        <h3>Suhu & Kelembapan (DHT22)</h3>
+        <div class="value"><span id="val-suhu">--</span> °C</div>
+        <div class="sub">Kelembapan: <strong id="val-hum">--</strong>% &bull; <span id="pill-termal" class="pill">--</span></div>
+      </div>
+
+      <div class="card">
+        <h3>Kualitas Udara (MQ-135)</h3>
+        <div class="value"><span id="val-gas">--</span> <span style="font-size:15px; font-weight:400;">ADC</span></div>
+        <div class="sub">Tegangan: <strong id="val-volt">--</strong> V &bull; <span id="pill-udara" class="pill">--</span></div>
+      </div>
+
+      <div class="card">
+        <h3>Okupansi (Dual VL53L0X)</h3>
+        <div class="value"><span id="val-orang">0</span> Orang</div>
+        <div class="sub">
+          S1 (19/18): <strong id="val-j1">--</strong> mm<br>
+          S2 (22/21): <strong id="val-j2">--</strong> mm
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Gerakan PIR (Intensitas)</h3>
+        <div class="value"><span id="val-pir-skor">0</span>% <span style="font-size:15px; font-weight:400;">(Bit: <span id="val-pir-bit">0</span>)</span></div>
+        <div class="sub">
+          <span id="pill-pir" class="pill">DIAM / KECIL</span> &bull; Durasi: <strong id="val-pir-dur">0.0</strong> dtk
+        </div>
+      </div>
+    </div>
+
+    <!-- PILIHAN MODE OTOMATIS VS MANUAL -->
+    <div class="mode-bar">
+      <div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">Mode Kendali Sistem: <span id="text-mode-aktif" style="color:#38bdf8;">--</span></div>
+        <div style="font-size:12px; color:#94a3b8;">Mode Otomatis mengikuti pembacaan sensor; Mode Manual mengikuti tombol di bawah.</div>
+      </div>
+      <div class="mode-buttons">
+        <button id="btn-mode-auto" class="btn-auto" onclick="pilihMode('AUTO')">Mode Otomatis</button>
+        <button id="btn-mode-manual" class="btn-manual" onclick="pilihMode('MANUAL')">Mode Manual</button>
+        <button class="btn-reset" onclick="kirimPerintah({reset_orang: 1})">Reset Orang (0)</button>
+      </div>
+    </div>
+
+    <!-- KONTROL NYALA / MATI TIAP AKTUATOR -->
+    <div class="control-grid">
+      <div class="ctrl-card">
+        <div class="ctrl-header">
+          <h4>Lampu Ruangan (Relay)</h4>
+          <span id="st-lampu" class="pill">--</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn-on" onclick="kontrolPerangkat('lampu', 1)">Nyalakan Lampu</button>
+          <button class="btn-off" onclick="kontrolPerangkat('lampu', 0)">Matikan Lampu</button>
+        </div>
+      </div>
+
+      <div class="ctrl-card">
+        <div class="ctrl-header">
+          <h4>Tirai Jendela (Stepper)</h4>
+          <span id="st-tirai" class="pill">--</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn-on" onclick="kontrolPerangkat('tirai', 1)">Buka Tirai</button>
+          <button class="btn-off" onclick="kontrolPerangkat('tirai', 0)">Tutup Tirai</button>
+        </div>
+      </div>
+
+      <div class="ctrl-card">
+        <div class="ctrl-header">
+          <h4>AC Daikin (IR GPIO 2)</h4>
+          <span id="st-ac" class="pill">--</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn-on" onclick="kontrolPerangkat('ac', 1)">Nyalakan AC</button>
+          <button class="btn-off" onclick="kontrolPerangkat('ac', 0)">Matikan AC</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="raw-box" id="raw-json">Menunggu data JSON pertama dari ESP32...</div>
+  </div>
+
+  <script>
+    const topicTelemetry = 'smartclass/binus-bdg-9941/telemetry';
+    const topicKontrol   = 'smartclass/binus-bdg-9941/kontrol';
+
+    let paketMasuk = 0;
+    let waktuTerimaTerakhir = 0;
+
+    const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+      clientId: 'web_sc_' + Math.random().toString(16).substr(2, 8),
+      reconnectPeriod: 3000,
+      connectTimeout: 10000
+    });
+
+    client.on('connect', () => {
+      const badge = document.getElementById('status-broker');
+      badge.textContent = 'Broker Online';
+      badge.classList.add('online');
+      client.subscribe(topicTelemetry);
+    });
+
+    client.on('offline', () => {
+      const badge = document.getElementById('status-broker');
+      badge.textContent = 'Broker Terputus';
+      badge.classList.remove('online');
+    });
+
+    client.on('message', (topic, message) => {
+      if (topic !== topicTelemetry) return;
+
+      const rawText = message.toString();
+      const data = JSON.parse(rawText);
+
+      paketMasuk++;
+      waktuTerimaTerakhir = Date.now();
+
+      const banner = document.getElementById('stream-banner');
+      banner.className = 'stream-banner active';
+      document.getElementById('stream-text').textContent =
+        'STATUS DATA: ANGKA MUNCUL & AKTIF (Update: ' + new Date().toLocaleTimeString('id-ID') + ')';
+      document.getElementById('stream-counter').textContent = 'Paket Masuk: #' + paketMasuk;
+
+      // Update Angka Sensor
+      document.getElementById('val-suhu').textContent     = data.suhu ?? '--';
+      document.getElementById('val-hum').textContent      = data.kelembapan ?? '--';
+      document.getElementById('val-gas').textContent      = data.gas ?? '--';
+      document.getElementById('val-volt').textContent     = data.tegangan ?? '--';
+      document.getElementById('val-orang').textContent    = data.orang ?? 0;
+      document.getElementById('val-j1').textContent       = data.jarak1 ?? '--';
+      document.getElementById('val-j2').textContent       = data.jarak2 ?? '--';
+      document.getElementById('val-pir-skor').textContent = data.pir_skor ?? 0;
+      document.getElementById('val-pir-bit').textContent  = data.pir ?? 0;
+      document.getElementById('val-pir-dur').textContent  = data.pir_durasi ?? '0.0';
+
+      // Update Status Aktuator
+      setStatusPill('st-lampu', data.lampu === 1, 'ON', 'OFF');
+      setStatusPill('st-tirai', data.tirai === 1, 'TERBUKA', 'TERTUTUP');
+      setStatusPill('st-ac',    data.ac === 1,    'ON', 'OFF');
+
+      // Update Mode Aktif
+      const modeSekarang = data.mode ?? 'AUTO';
+      const badgeMode = document.getElementById('badge-mode');
+      badgeMode.textContent = 'MODE: ' + modeSekarang;
+      badgeMode.className = 'pill ' + (modeSekarang === 'MANUAL' ? 'manual' : 'ok');
+
+      document.getElementById('text-mode-aktif').textContent =
+        modeSekarang === 'MANUAL' ? 'MANUAL (Kendali Web)' : 'OTOMATIS (Sensor)';
+
+      document.getElementById('btn-mode-auto').classList.toggle('btn-active-outline', modeSekarang === 'AUTO');
+      document.getElementById('btn-mode-manual').classList.toggle('btn-active-outline', modeSekarang === 'MANUAL');
+
+      const pillPir = document.getElementById('pill-pir');
+      pillPir.textContent = data.pir === 1 ? 'GERAKAN TINGGI' : 'DIAM / KECIL';
+      pillPir.className = 'pill ' + (data.pir === 1 ? 'alert' : 'ok');
+
+      const pillUdara = document.getElementById('pill-udara');
+      pillUdara.textContent = data.udara ?? '--';
+      pillUdara.className = 'pill ' + (data.udara === 'BURUK' ? 'alert' : 'ok');
+
+      const pillTermal = document.getElementById('pill-termal');
+      pillTermal.textContent = data.termal ?? '--';
+      pillTermal.className = 'pill ' + (data.termal === 'PANAS' ? 'alert' : 'ok');
+
+      document.getElementById('raw-json').textContent = 'JSON Terakhir: ' + rawText;
+    });
+
+    function setStatusPill(elementId, isOn, textOn, textOff) {
+      const el = document.getElementById(elementId);
+      el.textContent = isOn ? textOn : textOff;
+      el.className = 'pill ' + (isOn ? 'ok' : '');
+    }
+
+    function pilihMode(modeTarget) {
+      kirimPerintah({ mode: modeTarget });
+    }
+
+    function kontrolPerangkat(namaPerangkat, nilai) {
+      const payload = { mode: 'MANUAL' };
+      payload[namaPerangkat] = nilai;
+      kirimPerintah(payload);
+    }
+
+    function kirimPerintah(objekPerintah) {
+      client.publish(topicKontrol, JSON.stringify(objekPerintah));
+    }
+
+    setInterval(() => {
+      if (paketMasuk === 0) return;
+      const selisihDetik = Math.floor((Date.now() - waktuTerimaTerakhir) / 1000);
+      if (selisihDetik > 5) {
+        const banner = document.getElementById('stream-banner');
+        banner.className = 'stream-banner dead';
+        document.getElementById('stream-text').textContent =
+          'STATUS DATA: ANGKA TIDAK MUNCUL / TERHENTI (' + selisihDetik + ' detik tanpa data baru)';
+      }
+    }, 1000);
+  </script>
+</body>
+</html>
